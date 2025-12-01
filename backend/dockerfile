@@ -1,0 +1,37 @@
+# Stage 1: install deps & build
+FROM node:20-alpine AS build
+WORKDIR /app
+
+# copy package files and install deps
+COPY package*.json ./
+RUN npm ci
+
+# copy prisma schema and src before generate
+COPY prisma ./prisma
+COPY tsconfig.json ./
+COPY src ./src
+
+# generate prisma client
+RUN npx prisma generate
+
+# build
+RUN npm run build
+
+# Stage 2: production image (smaller)
+FROM node:20-alpine AS prod
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY package*.json ./
+RUN npm ci --only=production
+
+# Copy prisma files for migrations/generation at runtime
+COPY --from=build /app/prisma ./prisma
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
+
+EXPOSE 3000
+
+# Run migrations before starting the app
+CMD npx prisma migrate deploy && node dist/server.js
